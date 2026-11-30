@@ -86,6 +86,7 @@ function IntelligenceDashboard({ filters }) {
     const [monitor, setMonitor] = useState(null);
     const [acknowledged, setAcknowledged] = useState([]);
     const [alertRecipients, setAlertRecipients] = useState('');
+    const [excludedExtensions, setExcludedExtensions] = useState('');
     const [smtpRecipient, setSmtpRecipient] = useState('');
     const [smtpResult, setSmtpResult] = useState(null);
     const [syncOpen, setSyncOpen] = useState(false);
@@ -102,7 +103,7 @@ function IntelligenceDashboard({ filters }) {
 
     useEffect(() => {
         let active = true;
-        api('intelligence', { action: 'monitor_status' }).then(r => { if (active) { setMonitor(r); setAlertRecipients((r.recipients || []).join('; ')); } }).catch(() => { if (active) setMonitor({ unavailable: true }); });
+        api('intelligence', { action: 'monitor_status' }).then(r => { if (active) { setMonitor(r); setAlertRecipients((r.recipients || []).join('; ')); setExcludedExtensions((r.excludedExtensions || []).join('; ')); } }).catch(() => { if (active) setMonitor({ unavailable: true }); });
         api('intelligence', { action: 'watches' }).then(r => { if (active) { setWatches(formatWatchedPhrases(r.watches)); setSavedWatches(r.watches); } }).catch(e => { if (active) setError(e.message); });
         return () => { active = false; };
     }, []);
@@ -205,6 +206,14 @@ function IntelligenceDashboard({ filters }) {
             const result = await api('intelligence', { action: 'monitor_recipients', recipients: alertRecipients });
             setMonitor(result); setAlertRecipients((result.recipients || []).join('; '));
             setMessage(result.recipients?.length ? 'Alert recipients saved for this domain.' : 'Alert recipients cleared; automatic alerts are paused.');
+        } catch (e) { setError(e.message); } finally { setBusy(false); }
+    };
+    const saveExcludedExtensions = async () => {
+        setBusy(true); setError(''); setMessage('');
+        try {
+            const result = await api('intelligence', { action: 'monitor_exclusions', extensions: excludedExtensions });
+            setMonitor(result); setExcludedExtensions((result.excludedExtensions || []).join('; '));
+            setMessage('Extension exclusions saved for this domain. Already-skipped calls will not be retried when removed.');
         } catch (e) { setError(e.message); } finally { setBusy(false); }
     };
     const toggleMonitor = async () => {
@@ -428,6 +437,11 @@ function IntelligenceDashboard({ filters }) {
                 h('label', { className: 'intel-drawer-label' }, 'Alert recipients for this domain', h('input', { type: 'text', value: alertRecipients, onChange: e => setAlertRecipients(e.target.value), placeholder: 'first@example.com; second@example.com', className: 'intelligence-input intel-watch-input', 'aria-label': 'Automatic alert recipients', disabled: busy || !monitor || monitor.unavailable })),
                 h('p', { className: 'intel-drawer-copy' }, 'Separate up to 10 email addresses with semicolons. Clearing the list pauses automatic alerts for this domain.'),
                 h('button', { type: 'button', className: 'intel-action-btn', disabled: busy || !monitor || monitor.unavailable, onClick: saveAlertRecipients }, 'Save alert recipients'),
+                h('label', { className: 'intel-drawer-label' }, 'Exclude extensions from automatic alerts', h('textarea', { value: excludedExtensions, onChange: e => setExcludedExtensions(e.target.value), placeholder: '101; 102', rows: 3, className: 'intelligence-input intel-watch-input', 'aria-label': 'Excluded automatic alert extensions', disabled: busy || !monitor || monitor.unavailable })),
+                h('p', { className: 'intel-drawer-copy' }, 'Separate extensions with semicolons, commas or new lines. Exact matches on either side of the CDR leg, including the originally dialed party, suppress automatic alerts for inbound and outbound calls. If an identifier is missing and no available field matches, the automatic alert may still be sent. Calls remain in the report and can be emailed manually. Skipped calls stay skipped when an extension is removed; an email already in progress may still be sent.'),
+                monitor && monitor.exclusionsValid === false ? h('p', { className: 'intel-warning', role: 'alert' }, 'The saved exclusion list is invalid. Automatic alert processing is blocked until the list is corrected.') : null,
+                h('button', { type: 'button', className: 'intel-action-btn', disabled: busy || !monitor || monitor.unavailable, onClick: saveExcludedExtensions }, 'Save excluded extensions'),
+                message.startsWith('Extension exclusions') ? h('p', { role: 'status', className: 'intel-notice' }, message) : null,
                 h('details', { className: 'intel-override' }, h('summary', null, 'Check email configuration'),
                     h('p', { className: 'intel-drawer-copy' }, 'The diagnostic checks the configured SMTP server with verified STARTTLS and sends no email. It runs from the web app, not the scheduled task. A test email contains no call data and does not change alert recipients or review status.'),
                     h('button', { type: 'button', className: 'intel-action-btn', disabled: busy, onClick: () => checkSmtp(false) }, 'Check SMTP connection'),
@@ -439,6 +453,7 @@ function IntelligenceDashboard({ filters }) {
                 message.startsWith('Alert recipients') ? h('p', { role: 'status', className: 'intel-notice' }, message) : null,
                 monitor && !monitor.unavailable ? h('p', { className: 'intel-drawer-copy' }, 'Status: ' + (monitor.enabled ? 'Enabled' : 'Disabled') + (monitor.configured ? '' : ' · server configuration incomplete')) : null,
                 monitor?.enabled && !monitor.lastRun ? h('p', { className: 'intel-drawer-copy' }, 'No scheduled scan has completed yet. Verify the Windows task is running.') : null,
+                monitor?.lastRun?.counts?.excluded > 0 ? h('p', { className: 'intel-drawer-copy' }, 'Last scan skipped ' + monitor.lastRun.counts.excluded + ' excluded call observations.') : null,
                 monitor?.lastRun ? h('p', { className: 'intel-drawer-copy' }, 'Last run: ' + new Date(monitor.lastRun.time * 1000).toLocaleString() + ' · ' + (monitor.lastRun.error || ('sent ' + (monitor.lastRun.counts?.sent || 0) + ' · pending ' + (monitor.lastRun.counts?.pending || 0)))) : null,
                 monitor?.lastRun?.catchupSeconds > 0 ? h('p', { className: 'intel-warning', role: 'status' }, 'Discovery catch-up remaining: approximately ' + Math.ceil(monitor.lastRun.catchupSeconds / 3600) + ' hours of older windows. Calls beyond the 24-hour deadline require review.') : null,
                 monitor?.lastRun?.counts?.missingTime > 0 ? h('p', { className: 'intel-warning', role: 'status' }, 'Last scan found ' + monitor.lastRun.counts.missingTime + ' incomplete CDR observations; some may be ongoing calls. ' + (monitor.lastRun.counts.unidentified || 0) + ' could not be safely reviewed or tracked. Check PBX data and outstanding reviews.') : null,

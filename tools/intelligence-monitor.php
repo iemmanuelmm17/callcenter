@@ -42,14 +42,15 @@ function monitorRunDue(PbxClient $client, string $domain, array $state, array &$
             $id = (string)($call['id'] ?? '');
             if (!isset($items[$id]) || isset($found[$id])) continue;
             $found[$id] = true;
-            $before = $counts['pending'];
+            $before = $counts['pending']; $excludedBefore = (int)($counts['excluded'] ?? 0);
             $end = parseEasternDateTime((string)($call['call-disconnect-datetime'] ?? ''));
             if (!$end || $end->getTimestamp() > time() || $end->getTimestamp() < (int)$state['since']) {
                 $counts['pending']++; monitorQueueFinish($domain, $items[$id], 'pending', 'time'); continue;
             }
             $pendingReason = null;
             monitorProcessCall($client, $domain, $call, $state, $counts, $pendingReason);
-            monitorQueueFinish($domain, $items[$id], $counts['pending'] > $before ? 'pending' : 'done', $pendingReason ?? '');
+            $finish = (int)($counts['excluded'] ?? 0) > $excludedBefore ? 'excluded' : ($counts['pending'] > $before ? 'pending' : 'done');
+            monitorQueueFinish($domain, $items[$id], $finish, $pendingReason ?? '');
         }
         foreach ($items as $id => $item) if (!isset($found[$id])) { $counts['pending']++; monitorQueueFinish($domain, $item, 'pending', 'cdr'); }
     }
@@ -96,7 +97,14 @@ function monitorRunReviewedRetries(PbxClient $client, string $domain, array $sta
                 if ($rowStart && $rowStart->getTimestamp() === $start->getTimestamp()) $matches[] = $row;
             }
             if (count($matches) !== 1) { monitorReviewedRetryLater($domain, $item, 'cdr'); $counts['pending']++; continue; }
-            $call = $matches[0]; $end = parseEasternDateTime((string)($call['call-disconnect-datetime'] ?? ''));
+            $call = $matches[0];
+            $done = monitorReadFile(monitorQueueDoneFile($domain, (string)$item['cdrId']));
+            if (($done['status'] ?? '') === 'excluded' || monitorCallExcluded($domain, $call, $live)) {
+                monitorQueueExclude($domain, $call, $state, true);
+                monitorReviewedRetryUpdate($domain, $item, static function (array $current): array { $current['status'] = 'excluded'; $current['finished'] = time(); return $current; });
+                $counts['excluded'] = ($counts['excluded'] ?? 0) + 1; continue;
+            }
+            $end = parseEasternDateTime((string)($call['call-disconnect-datetime'] ?? ''));
             if (!$end || $end->getTimestamp() > time() || $end->getTimestamp() < $start->getTimestamp()) { monitorReviewedRetryLater($domain, $item, 'time'); $counts['pending']++; continue; }
             if ($end->getTimestamp() < (int)$state['since']) {
                 monitorReviewedRetryReview($domain, $item, 'Cannot retry: the call completed before automatic alerts were most recently enabled.'); $counts['review']++; continue;
@@ -110,6 +118,11 @@ function monitorRunReviewedRetries(PbxClient $client, string $domain, array $sta
             }
             $before = $counts; $pendingReason = null;
             monitorProcessCall($client, $domain, $call, $state, $counts, $pendingReason, $item);
+            if ((int)($counts['excluded'] ?? 0) > (int)($before['excluded'] ?? 0)) {
+                monitorQueueExclude($domain, $call, $state, true);
+                monitorReviewedRetryUpdate($domain, $item, static function (array $current): array { $current['status'] = 'excluded'; $current['finished'] = time(); return $current; });
+                continue;
+            }
             if ($pendingReason === 'conflict') {
                 monitorReviewedRetryReview($domain, $item, 'Cannot safely retry: a separate automatic check or email record already exists for this call.');
                 continue;
@@ -154,7 +167,7 @@ try {
             if (empty($state['enabled'])) continue;
             if (empty($state['since']) || empty($state['generation'])) throw new RuntimeException('Invalid monitor state');
             setReportingTimezone(loadDomainSettings($domain)['timezone'] ?? null);
-            $counts = ['checked' => 0, 'sent' => 0, 'pending' => 0, 'review' => 0, 'unresolved' => 0, 'missingTime' => 0, 'unidentified' => 0];
+            $counts = ['checked' => 0, 'sent' => 0, 'pending' => 0, 'review' => 0, 'unresolved' => 0, 'missingTime' => 0, 'unidentified' => 0, 'excluded' => 0];
             $now = time();
             $discoveryFailed = false; $retryFailed = false; $attempted = [];
             monitorRunReviewedRetries($client, $domain, $state, $counts, $retryFailed);

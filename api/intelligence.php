@@ -5,9 +5,10 @@ require_once __DIR__ . '/../includes/intelligence.php';
 require_once __DIR__ . '/../includes/intelligence-monitor.php';
 function intelligenceMonitorStatus(string $domain, array $state): array {
     $recipients = monitorRecipients($state);
+    $excluded = monitorExcludedExtensions($state);
     return ['enabled' => !empty($state['enabled']), 'configured' => monitorReady(),
         'lookbackMinutes' => monitorLookbackMinutes(),
-        'recipients' => $recipients, 'paused' => !empty($state['enabled']) && $recipients === [],
+        'recipients' => $recipients, 'excludedExtensions' => $excluded ?? [], 'exclusionsValid' => $excluded !== null, 'paused' => !empty($state['enabled']) && $recipients === [],
         'lastRun' => $state['lastRun'] ?? null, 'retryCount' => count(monitorReviewedRetries($domain)), 'reviews' => monitorReviews($domain)];
 }
 requireMethod('POST');
@@ -58,6 +59,12 @@ try {
         if (!is_string($input['recipients'] ?? null)) throw new InvalidArgumentException('Enter email addresses separated by semicolons.');
         $state = monitorSaveRecipients($domain, $input['recipients']);
         auditView($user, ['domain' => $domain, 'recipients' => count(monitorRecipients($state))], 'intelligence-monitor-recipients');
+        jsonResponse(intelligenceMonitorStatus($domain, $state));
+    }
+    if ($action === 'monitor_exclusions') {
+        if (!is_string($input['extensions'] ?? null)) throw new InvalidArgumentException('Enter excluded extensions as text.');
+        $state = monitorSaveExcludedExtensions($domain, $input['extensions']);
+        auditView($user, ['domain' => $domain, 'extensions' => count(monitorExcludedExtensions($state) ?? [])], 'intelligence-monitor-exclusions');
         jsonResponse(intelligenceMonitorStatus($domain, $state));
     }
     if ($action === 'monitor_reviewed') {

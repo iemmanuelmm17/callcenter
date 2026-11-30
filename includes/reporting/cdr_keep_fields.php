@@ -17,7 +17,7 @@ declare(strict_types=1);
  * read must come with a regenerated list - the "cdr fields" suite fails
  * otherwise.
  *
- * 1538 names.
+ * 1542 names.
  */
 return [
     'aa',
@@ -481,6 +481,7 @@ return [
     'events',
     'exact',
     'excerpt',
+    'excluded',
     'exhausted',
     'exists',
     'expires_in',
@@ -742,6 +743,7 @@ return [
     'intelligence',
     'intelligence-email',
     'intelligence-input',
+    'intelligence-monitor-exclusions',
     'intelligence-monitor-recipients',
     'intelligence-monitor-review',
     'intelligence-monitor-settings',
@@ -852,6 +854,7 @@ return [
     'mode',
     'model',
     'monitor_enable',
+    'monitor_exclusions',
     'monitor_recipients',
     'monitor_reviewed',
     'monitor_reviews',
@@ -1374,6 +1377,7 @@ return [
     'stream',
     'string',
     'strong',
+    'strtolower',
     'structure',
     'structures',
     'strval',

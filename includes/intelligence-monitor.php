@@ -74,6 +74,51 @@ function monitorSaveRecipients(string $domain, string $input): array {
         return $state;
     });
 }
+/** Domain-local automatic-alert exclusions. Invalid stored settings fail closed. */
+function monitorExcludedExtensions(array $state): ?array {
+    $values = array_key_exists('excludedExtensions', $state) ? $state['excludedExtensions'] : [];
+    if (!is_array($values) || count($values) > 1000) return null;
+    $result = [];
+    foreach ($values as $value) {
+        if (!is_string($value) || !preg_match('/^[A-Za-z0-9_.*#+-]{1,64}$/D', $value)) return null;
+        $result[strtolower($value)] = $value;
+    }
+    return array_values($result);
+}
+function monitorSaveExcludedExtensions(string $domain, string $input): array {
+    if (strlen($input) > 70000) throw new InvalidArgumentException('The extension list is too long.');
+    $values = [];
+    foreach (preg_split('/[;,\r\n]+/', $input) ?: [] as $part) {
+        $value = trim($part);
+        if ($value === '') continue;
+        if (!preg_match('/^[A-Za-z0-9_.*#+-]{1,64}$/D', $value)) throw new InvalidArgumentException('Enter extensions using letters, numbers, underscore, period, star, hash, plus or hyphen, separated by semicolons, commas or new lines.');
+        $values[strtolower($value)] = $value;
+    }
+    if (count($values) > 1000) throw new InvalidArgumentException('Enter at most 1000 excluded extensions.');
+    return monitorUpdate($domain, static function (array $state) use ($values): array {
+        $state['excludedExtensions'] = array_values($values); return $state;
+    });
+}
+/** Exact extension matches on this CDR leg, including the original dialed party.
+ * Never strip a foreign SIP domain: an external party may reuse an extension ID. */
+function monitorCallExcluded(string $domain, array $call, array $state): bool {
+    $excluded = monitorExcludedExtensions($state);
+    if ($excluded === null) throw new RuntimeException('Invalid automatic alert extension exclusions.');
+    if ($excluded === []) return false;
+    $set = array_fill_keys(array_map('strtolower', $excluded), true);
+    foreach (['call-orig-user','call-term-user','call-orig-from-user','call-orig-to-user','call-orig-request-user','call-orig-caller-id','call-term-caller-id'] as $field) {
+        if (!is_string($call[$field] ?? null)) continue;
+        $value = trim($call[$field]);
+        $value = (string)preg_replace('/^(?:sips?:|tel:)/i', '', $value);
+        if (str_contains($value, '@')) {
+            [$user, $host] = explode('@', $value, 2);
+            if (strcasecmp($host, $domain) !== 0) continue;
+            $value = $user;
+        }
+        if (isset($set[strtolower($value)])) return true;
+    }
+    return false;
+}
 /** Server-configured discovery window. Invalid configuration fails closed. */
 function monitorLookbackMinutes(): ?int {
     $value = defined('INTELLIGENCE_CDR_LOOKBACK_MINUTES') ? INTELLIGENCE_CDR_LOOKBACK_MINUTES : 10;
@@ -102,6 +147,7 @@ function monitorSetEnabled(string $domain, bool $enabled): array {
     if ($enabled && intelligenceWatches($domain) === []) throw new InvalidArgumentException('Save at least one watched phrase before enabling alerts.');
     return monitorUpdate($domain, static function (array $state) use ($domain, $enabled): array {
         if ($enabled && monitorRecipients($state) === []) throw new InvalidArgumentException('Save at least one alert recipient for this domain before enabling alerts.');
+        if ($enabled && monitorExcludedExtensions($state) === null) throw new InvalidArgumentException('Fix the invalid excluded extension list before enabling alerts.');
         if ($enabled && (empty($state['enabled']) || empty($state['generation']))) {
             $state['since'] = time(); $state['generation'] = bin2hex(random_bytes(16)); $state['lastRun'] = null;
             $state['discoveryCursor'] = max(0, $state['since'] - 86400);
@@ -285,6 +331,11 @@ function monitorAcknowledge(string $domain, string $id): void {
         if (!in_array($item['status'] ?? '', ['review', 'sending'], true)) throw new InvalidArgumentException('Review is not available for retry.');
         $cdrId = (string)($item['cdrId'] ?? '');
         if ($cdrId === '') $cdrId = monitorLegacyReviewCdrId($domain, $id, (string)($item['callid'] ?? ''));
+        if ($cdrId !== '') {
+            $key = hash('sha256', $domain . "\0" . $cdrId);
+            $done = monitorReadFile(monitorDirectory() . '/queue/' . monitorDomainId($domain) . '/done/' . $key . '.json');
+            if (($done['status'] ?? '') === 'excluded') throw new InvalidArgumentException('This call was skipped for an excluded extension and will not be retried automatically.');
+        }
         $startedAt = (string)($item['startedAt'] ?? '');
         if ($startedAt === '' && $cdrId !== '') $startedAt = monitorQueueStartedAt($domain, $cdrId);
         $start = parseEasternDateTime($startedAt);
@@ -328,6 +379,7 @@ function monitorReviewedRetryUpdate(string $domain, array $item, callable $chang
 function monitorProcessCall(PbxClient $client, string $domain, array $call, array $settings, array &$counts, ?string &$pendingReason = null, ?array $retry = null): void {
     $live = monitorState($domain);
     if (!empty($live['enabled']) && ($live['generation'] ?? null) === ($settings['generation'] ?? null) && monitorRecipients($live) === []) { $counts['pending']++; return; }
+    if (monitorCallExcluded($domain, $call, $live)) { $counts['excluded'] = ($counts['excluded'] ?? 0) + 1; return; }
     $end = parseEasternDateTime((string)($call['call-disconnect-datetime'] ?? ''));
     if (!$end) {
         $counts['missingTime']++;
@@ -378,6 +430,7 @@ function monitorProcessCall(PbxClient $client, string $domain, array $call, arra
         if (empty($current['enabled']) || ($current['generation'] ?? null) !== ($settings['generation'] ?? null)) return null;
         $recipients = monitorRecipients($current);
         if ($recipients === []) { $counts['pending']++; return null; }
+        if (monitorCallExcluded($domain, $call, $current)) { $counts['excluded'] = ($counts['excluded'] ?? 0) + 1; return ['status' => 'excluded', 'time' => time()]; }
         if ($retry !== null && (int)($retry['retryUntil'] ?? 0) <= time()) { $counts['pending']++; $pendingReason = 'lookup'; return null; }
         if (empty($result['matches'])) { $counts['checked']++; return ['status' => 'checked', 'time' => time()]; }
         $recordingUrl = null;
@@ -385,6 +438,11 @@ function monitorProcessCall(PbxClient $client, string $domain, array $call, arra
         catch (Throwable $e) { appExceptionLog('Alert recording link', $e); }
         $message = intelligenceAutomaticMessage($domain, $call, $ref, $result, $recordingUrl);
         if ($retry !== null && (int)($retry['retryUntil'] ?? 0) <= time()) { $counts['pending']++; $pendingReason = 'lookup'; return null; }
+        $current = monitorState($domain);
+        if (empty($current['enabled']) || ($current['generation'] ?? null) !== ($settings['generation'] ?? null)) return null;
+        if (monitorRecipients($current) === []) { $counts['pending']++; return null; }
+        if (monitorCallExcluded($domain, $call, $current)) { $counts['excluded'] = ($counts['excluded'] ?? 0) + 1; return ['status' => 'excluded', 'time' => time()]; }
+        $recipients = monitorRecipients($current);
         /* Persist the ambiguous state BEFORE SMTP. A crash or timeout may mean
          * the message was accepted; never automatically resend it. */
         $sending = ['status' => 'sending', 'time' => time(), 'callid' => $ref['callid'], 'cdrId' => (string)($call['id'] ?? ''), 'startedAt' => monitorCallStartedAt($call)];

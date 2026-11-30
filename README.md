@@ -444,6 +444,36 @@ text); keep this directory persistent and shared between application workers, an
 configure the web server to deny HTTP
 access to cache and logs, or place them outside the web root.
 
+#### Excluding extensions from automatic alerts
+
+In **Topics & summaries → Keyword Watch → Automatic keyword email alerts**, office
+managers can save **Exclude extensions from automatic alerts** for their domain.
+Separate exact extension IDs with semicolons, commas or new lines; matching ignores
+case but preserves leading zeroes. Clear the list to remove all exclusions.
+Letters, numbers, `_`, `.`, `*`, `#`, `+` and `-` are accepted; `*` is a literal
+character, not a wildcard. The option affects automatic alert emails only: calls
+remain in reports and can still be selected for manual email.
+
+For each PBX CDR leg, matching checks the caller and destination identifiers in
+`call-orig-user`, `call-term-user`, `call-orig-from-user`, `call-orig-to-user`,
+`call-orig-request-user`, `call-orig-caller-id` and `call-term-caller-id`. This
+covers both inbound and outbound calls and the originally dialed party when the
+PBX supplies those fields. A `user@domain` or `sip:user@domain` is matched only
+when the domain is the same as the current tenant. Values are matched exactly,
+not as number prefixes. The CDR represents one leg, not necessarily the entire
+forwarding chain; missing fields or other legs can prevent a match. When an
+identifier is missing and no available field matches, automatic alerts are
+allowed, not held for review. Verify with
+real inbound, outbound and forwarded CDRs before relying on this as a privacy
+control. Older cached report data does not affect the worker's live CDR checks.
+
+An identifiable call observed and skipped as excluded is recorded as skipped,
+including a pending or reviewed retry; removing the extension later allows new eligible calls but does
+not replay skipped ones. Calls that were never discovered while the exclusion was
+active cannot be retroactively identified as skipped. An email already being sent
+may still arrive when an exclusion is saved. Invalid saved exclusion data blocks
+automatic processing rather than silently allowing email; correct and save the list.
+
 ### Scheduled keyword alerts (Windows)
 
 Automatic alerts poll the PBX CDR API for enabled domains; they do **not** use

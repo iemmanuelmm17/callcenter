@@ -33,6 +33,26 @@ function monitorQueueCdr(string $domain, string $id, int $start, int $release, a
             'generation' => $state['generation'], 'status' => 'pending', 'attempts' => 0, 'next' => $release + 300]);
     });
 }
+/** Record an observed exclusion even for a CDR with incomplete timestamps. */
+function monitorQueueExclude(string $domain, array $call, array $state, bool $observed = false): bool {
+    $id = $call['id'] ?? null;
+    if (!is_string($id) || trim($id) === '' || strlen($id) > 512 || preg_match('/[\x00-\x1f\x7f]/', $id)) return false;
+    return monitorLocked(monitorQueueLock($domain, $id), static function () use ($domain, $call, $state, $id, $observed): bool {
+        $live = monitorState($domain);
+        if (!$observed && (empty($live['enabled']) || ($live['generation'] ?? null) !== ($state['generation'] ?? null) || !monitorCallExcluded($domain, $call, $live))) return false;
+        $done = monitorQueueDoneFile($domain, $id); $pending = monitorQueueFile($domain, $id);
+        $record = monitorReadFile($done);
+        // A later discovery must not relabel a call that was already processed.
+        // A reviewed retry actually skipped now can replace its old tombstone.
+        if (($record['status'] ?? '') !== 'excluded' && ($record === [] || $observed)) {
+            if ($record === []) $record = ['domain'=>$domain, 'id'=>$id, 'generation'=>$state['generation'] ?? ''];
+            $record['status'] = 'excluded'; $record['excludedAt'] = time();
+            monitorWriteFile($done, $record);
+        }
+        if (is_file($pending) && !unlink($pending)) throw new RuntimeException('Cannot remove excluded pending call');
+        return true;
+    });
+}
 function monitorQueueDue(string $domain, array $state): array {
     $groups = [];
     foreach (glob(monitorQueueDirectory($domain, 'pending') . '/*.json') ?: [] as $path) {
@@ -119,6 +139,10 @@ function monitorDiscoverWindow(PbxClient $client, string $domain, array $state, 
     foreach ($scan['records'] as $call) {
         if (!is_array($call) || (isset($call['domain']) && (string)$call['domain'] !== $domain)) continue;
         $id = $call['id'] ?? null;
+        if (monitorCallExcluded($domain, $call, $live)) {
+            if (monitorQueueExclude($domain, $call, $state)) { $counts['excluded'] = ($counts['excluded'] ?? 0) + 1; continue; }
+            // Without a reliable CDR ID, keep existing incomplete-record handling.
+        }
         $start = parseEasternDateTime((string)($call['call-start-datetime'] ?? ''));
         $end = parseEasternDateTime((string)($call['call-disconnect-datetime'] ?? ''));
         if (!is_string($id) || trim($id) === '' || strlen($id) > 512 || preg_match('/[\x00-\x1f\x7f]/', $id) || !$start || !$end
