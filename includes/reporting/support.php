@@ -204,6 +204,23 @@ function percentileInt(array $values, float $p): int
     return (int)round((float)$values[$lower] + $weight * ((float)$values[$upper] - (float)$values[$lower]));
 }
 
+/**
+ * The day a call belongs to, in the desk's timezone, or '' when the row
+ * carries no usable timestamp.
+ *
+ * The fallback chain is the one callStartStamp() uses, and it is not
+ * decorative: a row without `call-start-datetime` — the shape the PBX emits
+ * for on-net calls, whose start lives on the batch leg — still has a usable
+ * `call-batch-start-datetime`. Every other timestamp consumer (callStartStamp,
+ * ringSeconds, the queue/cradle/links reads) falls back to it; callLocalDate()
+ * did not, so `_localDate` came out '' for those rows and filterCallsByLocalDate()
+ * — applied by api/report.php, the payload behind the Agents overview and the
+ * Dashboard — silently dropped them. api/call_history.php applies no such
+ * filter, so the same calls counted there and nowhere else: the Agents
+ * overview's Calls KPI read low by exactly the on-net calls of the range.
+ * The same chain keeps a row that already carries call-start-datetime
+ * unchanged: the fallback is only read when the earlier fields are absent.
+ */
 function callLocalDate(array $call): string
 {
     /* Derived once by normalizeCdrs() (includes/reporting/cdr_fields.php). */
@@ -213,6 +230,7 @@ function callLocalDate(array $call): string
     $raw = trim((string)(
         $call['startedAt']
         ?? $call['call-start-datetime']
+        ?? $call['call-batch-start-datetime']
         ?? ''
     ));
 
