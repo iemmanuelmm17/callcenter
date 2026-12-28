@@ -180,6 +180,14 @@ $inAnyField = 0;       /* extension appears in any user field */
 $misattributed = [];   /* type => [agent => count] */
 $misSamples = [];
 
+/* Calls where the extension is the ORIGIN: what term does each resolve to,
+ * and would crediting the origin recover them or steal them from a real agent? */
+$originBreakdown = []; /* type => [termLabel => count] */
+$originSamples = [];
+$originServiceSkipped = 0;  /* origin=ext, term is a service user (currently skipped) */
+$originRealAgent = 0;       /* origin=ext, term is a real agent (currently credited to term) */
+$originExternal = 0;        /* origin=ext, term is external (currently credited to origin via fallback) */
+
 foreach ($days as $day) {
     foreach ($day['records'] as $row) {
         if (!is_array($row)) {
@@ -214,6 +222,36 @@ foreach ($days as $day) {
                     'term' => $term,
                     'origin' => $origin,
                     'through' => $through,
+                ];
+            }
+        }
+
+        /* origin = extension: classify by what the term resolves to, so we can
+         * see whether crediting the origin recovers skipped calls (service
+         * term) or would steal them from a real agent (real term). */
+        if ($origin === $extension) {
+            $termLabel = $term !== ''
+                ? (($directory[$term]['serviceCode'] ?? '') !== '' ? "service:$term" : "real:$term")
+                : '(empty)';
+            if (!isset($originBreakdown[$type][$termLabel])) {
+                $originBreakdown[$type][$termLabel] = 0;
+            }
+            $originBreakdown[$type][$termLabel]++;
+            if (($directory[$term]['serviceCode'] ?? '') !== '') {
+                $originServiceSkipped++;
+            } elseif ($term !== '' && isset($directory[$term])) {
+                $originRealAgent++;
+            } else {
+                $originExternal++;
+            }
+            if (count($originSamples) < 8) {
+                $originSamples[] = [
+                    'type' => $type,
+                    'id' => (string)($row['id'] ?? $row['call-parent-cdr-id'] ?? ''),
+                    'origin' => $origin,
+                    'term' => $term,
+                    'through' => $through,
+                    'agent' => $agent,
                 ];
             }
         }
@@ -266,7 +304,64 @@ if ($misSamples !== []) {
 }
 
 fwrite(STDOUT, "\n");
-if ($asThrough > $asAgent) {
+fwrite(STDOUT, "Calls where the extension IS the ORIGIN (call-orig-user=" . $extension . "),\n");
+fwrite(STDOUT, "grouped by what the TERMINATION resolves to:\n");
+if ($originBreakdown === []) {
+    fwrite(STDOUT, "  (none)\n");
+} else {
+    fwrite(STDOUT, sprintf(
+        "  service term (call skipped by agentPerformance): %d\n",
+        $originServiceSkipped
+    ));
+    fwrite(STDOUT, sprintf(
+        "  real agent term (credited to the term, not to %s): %d\n",
+        $extension,
+        $originRealAgent
+    ));
+    fwrite(STDOUT, sprintf("  external/empty term (credited to origin via fallback): %d\n", $originExternal));
+    fwrite(STDOUT, "\n  by call type / term:\n");
+    ksort($originBreakdown);
+    foreach ($originBreakdown as $type => $terms) {
+        fwrite(STDOUT, sprintf("    [%s]\n", $type));
+        arsort($terms);
+        foreach ($terms as $termLabel => $count) {
+            fwrite(STDOUT, sprintf("      %s : %d\n", $termLabel, $count));
+        }
+    }
+}
+fwrite(STDOUT, "\n");
+
+if ($originSamples !== []) {
+    fwrite(STDOUT, sprintf("Samples of origin=%s calls:\n", $extension));
+    foreach ($originSamples as $sample) {
+        fwrite(STDOUT, sprintf(
+            "  [%s] orig=%s term=%s through=%s agent=%s | id=%s\n",
+            $sample['type'],
+            $sample['origin'],
+            $sample['term'] !== '' ? $sample['term'] : '(none)',
+            $sample['through'] !== '' ? $sample['through'] : '(none)',
+            $sample['agent'] !== '' ? $sample['agent'] : '(none)',
+            $sample['id']
+        ));
+    }
+}
+
+fwrite(STDOUT, "\n");
+if ($asOrigin > $asAgent) {
+    fwrite(STDOUT, "RESULT: " . $asOrigin . " calls have " . $extension . " as call-orig-user (the\n");
+    fwrite(STDOUT, "doorbell originates the call), but only " . $asAgent . " are attributed to it by\n");
+    fwrite(STDOUT, "callAgent(). callAgent() prefers call-term-user (the destination), so\n");
+    fwrite(STDOUT, "origin-initiated calls get credited to the TERMINATION, not to " . $extension . ".\n");
+    fwrite(STDOUT, sprintf("The %d-call gap is origin=%s calls whose term is a\n", $asOrigin - $asAgent, $extension));
+    if ($originServiceSkipped > 0) {
+        fwrite(STDOUT, "service/system user (" . $originServiceSkipped . " of them, currently SKIPPED)\n");
+    }
+    if ($originRealAgent > 0) {
+        fwrite(STDOUT, "real agent (" . $originRealAgent . " of them, currently credited to the term)\n");
+    }
+    fwrite(STDOUT, "Crediting the ORIGIN for onnet/outbound calls would align the Agents\n");
+    fwrite(STDOUT, "count with Call history for this extension.\n");
+} elseif ($asThrough > $asAgent) {
     fwrite(STDOUT, "RESULT: " . $asThrough . " calls have " . $extension . " as call-through-user but only\n");
     fwrite(STDOUT, $asAgent . " are attributed to it by callAgent(). Call history matches on\n");
     fwrite(STDOUT, "call-through-user, so it counts all " . $asThrough . "; the Agents screen uses\n");
@@ -274,9 +369,9 @@ if ($asThrough > $asAgent) {
     fwrite(STDOUT, "term-user is a service/other extension while through-user is " . $extension . ".\n");
 } else {
     fwrite(STDOUT, "RESULT: the Agents count (" . $asAgent . ") is not lower than the call-through-user\n");
-    fwrite(STDOUT, "count (" . $asThrough . "). The discrepancy has another cause — check the\n");
-    fwrite(STDOUT, "date filter, the department/site scope, or whether the extension is a\n");
-    fwrite(STDOUT, "service user being excluded from agentPerformance().\n");
+    fwrite(STDOUT, "count (" . $asThrough . ") or the origin count (" . $asOrigin . "). The discrepancy\n");
+    fwrite(STDOUT, "has another cause — check the date filter, the department/site scope, or\n");
+    fwrite(STDOUT, "whether the extension is a service user being excluded from agentPerformance().\n");
 }
 fwrite(STDOUT, "\n");
 
