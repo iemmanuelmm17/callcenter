@@ -42,7 +42,7 @@ $rows = [
         'call-term-user' => '6080',
         'call-ringing-datetime' => '2026-08-02T12:00:00Z',
     ],
-    /* A non-onnet call, ignored by the diagnostic. */
+    /* A non-onnet call, included in the per-type breakdown. */
     [
         'id' => 'inbound1',
         'call-direction' => 1,
@@ -69,10 +69,11 @@ require TEST_TMP . '/tools/diag-onnet-dates.php';
 console.log(out);
 
 const ok =
-  out.includes('On-net rows total       : 3') &&
-  out.includes('localDate is \'\'       : 1') &&
+  out.includes('All rows: total 4') &&
+  out.includes('DROPPED by api/report.php 1') &&
+  out.includes('[onnet]') &&
   out.includes('call-ringing-datetime') &&
-  out.includes('RESULT: 1 on-net row(s)');
+  out.includes('RESULT: 1 row(s)');
 
 console.log(ok ? '\nDIAGNOSTIC OK' : '\nDIAGNOSTIC UNEXPECTED');
 process.exit(ok ? 0 : 1);

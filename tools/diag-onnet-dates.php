@@ -2,8 +2,8 @@
 declare(strict_types=1);
 
 /**
- * Read-only diagnostic: why on-net calls may be missing from the Agents
- * overview (and the Dashboard summary) while Call history counts them.
+ * Read-only diagnostic: why the Agents overview (api/report.php) can show a
+ * lower call count than Call history (api/call_history.php).
  *
  * The Agents overview reads api/report.php, which is the only reporting
  * endpoint that applies filterCallsByLocalDate(). A call whose
@@ -11,14 +11,14 @@ declare(strict_types=1);
  * there but kept by api/call_history.php. callLocalDate() resolves the day
  * from a start-timestamp field; if a row's start field is absent or in a
  * shape the fallback chain does not read, the day is '' and the call vanishes
- * from the report payload.
+ * from the report payload (the summary and the agent table), while Call
+ * history still counts it.
  *
- * This tool scans every day-cache file in CACHE_DIR, finds the rows the
- * classifier calls 'onnet', and reports — for each one — which timestamp
- * fields are actually present and what callLocalDate() resolves it to. It
- * then summarises how many on-net rows would survive filterCallsByLocalDate()
- * and how many would be dropped, and prints the distinct sets of timestamp
- * fields seen on the dropped rows so the missing field can be named.
+ * This tool scans every day-cache file in CACHE_DIR and reports, for EACH
+ * call type, how many rows resolve a localDate and how many would be DROPPED
+ * by filterCallsByLocalDate(). For the dropped rows it prints the distinct
+ * sets of timestamp fields seen, so the missing start field can be named and
+ * added to the callLocalDate() fallback chain in includes/reporting/support.php.
  *
  * It is READ-ONLY: it never writes the cache, never fetches from the PBX and
  * never touches the database.
@@ -83,14 +83,11 @@ usort($files, static fn(string $a, string $b): int => filemtime($b) <=> filemtim
 $files = array_slice($files, 0, $limitDays);
 
 $totalFiles = count($files);
-$onnetTotal = 0;
-$onnetResolved = 0;
-$onnetDropped = 0;
-/* Distinct field-sets seen on dropped on-net rows, with a count and a sample. */
-$droppedFieldSets = [];
-/* Distinct field-sets seen on resolved on-net rows, for contrast. */
-$resolvedFieldSets = [];
-$droppedSamples = [];
+
+/* Per type: total / resolved / dropped, plus field-set tallies for dropped. */
+$byType = [];
+$droppedFieldSets = [];   /* type => fieldSet => count */
+$droppedSamples = [];     /* capped samples for the report */
 
 foreach ($files as $file) {
     $cached = readCdrDayCache($file);
@@ -106,96 +103,120 @@ foreach ($files as $file) {
             continue;
         }
         /* classifyCdrType() needs a directory only for the direction-less
-         * fallback; direction 3 (on-net) resolves without one. */
+         * fallback; direction-coded rows resolve without one. */
         $type = callType($row);
-        if ($type !== 'onnet') {
-            continue;
+        if (!isset($byType[$type])) {
+            $byType[$type] = ['total' => 0, 'resolved' => 0, 'dropped' => 0];
         }
+        $byType[$type]['total']++;
 
         $localDate = callLocalDate($row);
-        $fields = diagTimestampFields($row);
-        $fieldSet = $fields === [] ? '(no timestamp fields at all)' : implode(', ', $fields);
-
-        $onnetTotal++;
         if ($localDate !== '') {
-            $onnetResolved++;
-            if (!isset($resolvedFieldSets[$fieldSet])) {
-                $resolvedFieldSets[$fieldSet] = 0;
-            }
-            $resolvedFieldSets[$fieldSet]++;
+            $byType[$type]['resolved']++;
         } else {
-            $onnetDropped++;
-            if (!isset($droppedFieldSets[$fieldSet])) {
-                $droppedFieldSets[$fieldSet] = 0;
-                if (count($droppedSamples) < 5) {
+            $byType[$type]['dropped']++;
+            $fields = diagTimestampFields($row);
+            $fieldSet = $fields === [] ? '(no timestamp fields at all)' : implode(', ', $fields);
+            if (!isset($droppedFieldSets[$type][$fieldSet])) {
+                $droppedFieldSets[$type][$fieldSet] = 0;
+                if (count($droppedSamples) < 8) {
                     $droppedSamples[] = [
+                        'type' => $type,
                         'id' => (string)($row['id'] ?? $row['call-parent-cdr-id'] ?? ''),
                         'fields' => $fields,
-                        'row_keys_with_time' => array_values(array_filter(
+                        'keys' => array_values(array_filter(
                             array_keys($row),
-                            static fn(string $k): bool => stripos($k, 'datetime') !== false || stripos($k, 'start') !== false || stripos($k, 'batch') !== false
+                            static fn(string $k): bool => stripos($k, 'datetime') !== false
+                                || stripos($k, 'start') !== false
+                                || stripos($k, 'batch') !== false
                         )),
                     ];
                 }
             }
-            $droppedFieldSets[$fieldSet]++;
+            $droppedFieldSets[$type][$fieldSet]++;
         }
     }
 }
 
-fwrite(STDOUT, "On-net call date diagnostic\n");
-fwrite(STDOUT, "===========================\n");
+fwrite(STDOUT, "Report vs call-history count diagnostic\n");
+fwrite(STDOUT, "=====================================\n");
 fwrite(STDOUT, sprintf("Day-cache files scanned : %d\n", $totalFiles));
-fwrite(STDOUT, sprintf("On-net rows total       : %d\n", $onnetTotal));
-fwrite(STDOUT, sprintf("  resolve a localDate   : %d  (survive filterCallsByLocalDate)\n", $onnetResolved));
-fwrite(STDOUT, sprintf("  localDate is ''       : %d  (DROPPED by api/report.php)\n", $onnetDropped));
 fwrite(STDOUT, "\n");
 
-fwrite(STDOUT, "Distinct timestamp-field sets on RESOLVED on-net rows:\n");
-if ($resolvedFieldSets === []) {
-    fwrite(STDOUT, "  (none)\n");
-} else {
-    ksort($resolvedFieldSets);
-    foreach ($resolvedFieldSets as $set => $count) {
-        fwrite(STDOUT, sprintf("  %5d  %s\n", $count, $set));
-    }
+/* Totals across all types. */
+$grandTotal = 0;
+$grandResolved = 0;
+$grandDropped = 0;
+foreach ($byType as $stats) {
+    $grandTotal += $stats['total'];
+    $grandResolved += $stats['resolved'];
+    $grandDropped += $stats['dropped'];
+}
+fwrite(STDOUT, sprintf(
+    "All rows: total %d | resolve a localDate %d | DROPPED by api/report.php %d\n",
+    $grandTotal,
+    $grandResolved,
+    $grandDropped
+));
+fwrite(STDOUT, "\n");
+
+fwrite(STDOUT, "Per call type (dropped = kept by call history but dropped by the report):\n");
+ksort($byType);
+foreach ($byType as $type => $stats) {
+    $flag = $stats['dropped'] > 0 ? '  <-- has drops' : '';
+    fwrite(STDOUT, sprintf(
+        "  %-9s total %6d | resolved %6d | dropped %6d%s\n",
+        $type,
+        $stats['total'],
+        $stats['resolved'],
+        $stats['dropped'],
+        $flag
+    ));
 }
 fwrite(STDOUT, "\n");
 
-fwrite(STDOUT, "Distinct timestamp-field sets on DROPPED on-net rows:\n");
-if ($droppedFieldSets === []) {
-    fwrite(STDOUT, "  (none — every on-net row resolves a date)\n");
-} else {
-    ksort($droppedFieldSets);
-    foreach ($droppedFieldSets as $set => $count) {
-        fwrite(STDOUT, sprintf("  %5d  %s\n", $count, $set));
+fwrite(STDOUT, "Distinct timestamp-field sets on DROPPED rows, by type:\n");
+$anyDropped = false;
+ksort($droppedFieldSets);
+foreach ($droppedFieldSets as $type => $sets) {
+    $anyDropped = true;
+    fwrite(STDOUT, sprintf("  [%s]\n", $type));
+    ksort($sets);
+    foreach ($sets as $set => $count) {
+        fwrite(STDOUT, sprintf("    %6d  %s\n", $count, $set));
     }
+}
+if (!$anyDropped) {
+    fwrite(STDOUT, "  (none — every row resolves a localDate)\n");
 }
 
 if ($droppedSamples !== []) {
-    fwrite(STDOUT, "\nSamples of dropped on-net rows (id, present timestamp fields, all\n");
+    fwrite(STDOUT, "\nSamples of dropped rows (type, id, present timestamp fields, all\n");
     fwrite(STDOUT, "time/start/batch-ish keys on the row):\n");
     foreach ($droppedSamples as $sample) {
-        fwrite(STDOUT, sprintf("  id=%s\n    fields: %s\n    keys: %s\n",
+        fwrite(STDOUT, sprintf(
+            "  [%s] id=%s\n    fields: %s\n    keys: %s\n",
+            $sample['type'],
             $sample['id'],
             $sample['fields'] === [] ? '(none)' : implode(', ', $sample['fields']),
-            $sample['row_keys_with_time'] === [] ? '(none)' : implode(', ', $sample['row_keys_with_time'])
+            $sample['keys'] === [] ? '(none)' : implode(', ', $sample['keys'])
         ));
     }
 }
 
 fwrite(STDOUT, "\n");
-if ($onnetDropped === 0) {
-    fwrite(STDOUT, "RESULT: every on-net row resolves a localDate. The report path should\n");
-    fwrite(STDOUT, "count them all — if the Agents overview is still short, the cause is\n");
-    fwrite(STDOUT, "something else (check OPcache is serving the new code, and that the\n");
-    fwrite(STDOUT, "browser is not replaying a cached response).\n");
+if ($grandDropped === 0) {
+    fwrite(STDOUT, "RESULT: every row resolves a localDate. The report path should count\n");
+    fwrite(STDOUT, "them all — if the Agents overview is still short, the cause is\n");
+    fwrite(STDOUT, "something else (OPcache still serving the old code, or the browser\n");
+    fwrite(STDOUT, "replaying a cached response).\n");
 } else {
-    fwrite(STDOUT, "RESULT: " . $onnetDropped . " on-net row(s) resolve NO localDate and are dropped by\n");
-    fwrite(STDOUT, "api/report.php. Note the field set(s) above — the missing start field\n");
-    fwrite(STDOUT, "is the one absent from the dropped rows but present on the resolved ones\n");
-    fwrite(STDOUT, "(or entirely absent from the dropped rows). Add that field to the\n");
-    fwrite(STDOUT, "callLocalDate() fallback chain in includes/reporting/support.php.\n");
+    fwrite(STDOUT, "RESULT: " . $grandDropped . " row(s) resolve NO localDate and are dropped by\n");
+    fwrite(STDOUT, "api/report.php while Call history keeps them. For each type above,\n");
+    fwrite(STDOUT, "the missing start field is the one absent from the dropped rows but\n");
+    fwrite(STDOUT, "present on the resolved ones (or entirely absent from the dropped\n");
+    fwrite(STDOUT, "rows). Add that field to the callLocalDate() fallback chain in\n");
+    fwrite(STDOUT, "includes/reporting/support.php.\n");
 }
 fwrite(STDOUT, "\n");
 
