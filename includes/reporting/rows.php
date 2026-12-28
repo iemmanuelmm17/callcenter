@@ -148,7 +148,17 @@ function scopedCdrs(array $raw, array $filters, array $directory = []): array {
             if ($hours === 'business' && !$inside) return false;
             if ($hours === 'after' && $inside) return false;
         }
-        return !$filters['agents'] || in_array(callAgent($row), $filters['agents'], true);
+        /*
+         * An extension matches when the call is attributed to it — using the
+         * same both-end rule as the Agents table (callAttributions), so a
+         * doorbell's origin-attributed on-net calls are not filtered out of
+         * its own report when the agents filter names it.
+         */
+        return !$filters['agents']
+            || count(array_intersect(
+                callAttributions($row, $directory),
+                array_map('strval', $filters['agents'])
+            )) > 0;
     }));
 }
 
@@ -1017,56 +1027,22 @@ function agentPerformance(
     foreach ($calls as $call) {
 
         /*
-         * Determine which agent(s) this call is attributed to.
-         *
-         * For onnet (internal-to-internal) calls, credit BOTH the origin and
-         * the term user: a doorbell that originates the call and the agent
-         * who answers it each get the call. Each end is independently
-         * checked — service users are skipped, and if neither end is a real
-         * user the call falls back to callAgent() so it is never silently
-         * dropped. All other call types keep the single callAgent()
-         * attribution.
+         * Determine which agent(s) this call is attributed to. The rule
+         * lives in callAttributions() so the Agents table, the agents array
+         * filter and the call-history agent filter all agree: on-net calls
+         * are credited to both the origin and the term, every other type to
+         * callAgent() alone.
          */
-        $type = callType($call);
-        $attributions = [];
-        if ($type === 'onnet') {
-            $origin = trim((string)($call['call-orig-user'] ?? ''));
-            $term = trim((string)($call['call-term-user'] ?? ''));
-            foreach ([$origin, $term] as $candidate) {
-                if ($candidate === '' || !isset($directory[$candidate])) {
-                    continue;
-                }
-                if (($directory[$candidate]['serviceCode'] ?? '') !== '') {
-                    continue;
-                }
-                if (!in_array($candidate, $attributions, true)) {
-                    $attributions[] = $candidate;
-                }
-            }
-            if ($attributions === []) {
-                $fallback = trim(callAgent($call));
-                if (
-                    $fallback !== '' &&
-                    isset($directory[$fallback]) &&
-                    (($directory[$fallback]['serviceCode'] ?? '') === '')
-                ) {
-                    $attributions[] = $fallback;
-                }
-            }
-        } else {
-            $extension = trim(callAgent($call));
-            if (
-                $extension !== '' &&
-                isset($directory[$extension]) &&
-                (($directory[$extension]['serviceCode'] ?? '') === '')
-            ) {
-                $attributions[] = $extension;
-            }
-        }
+        $attributions = callAttributions($call, $directory);
 
         if ($attributions === []) {
             continue;
         }
+
+        /*
+         * Classify the call using the SAME classification as summary().
+         */
+        $type = callType($call);
 
         /*
          * Duration values — computed once per call, applied to each

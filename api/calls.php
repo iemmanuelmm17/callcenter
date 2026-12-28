@@ -621,9 +621,16 @@ try {
         $calls = array_values(
             array_filter(
                 $calls,
-                static function (array $call) use ($agent): bool {
+                static function (array $call) use ($agent, $directory): bool {
 
-                    return (string)callAgent($call) === $agent;
+                    /*
+                     * Match the same agents the Agents table attributes the
+                     * call to (callAttributions): on-net calls are credited
+                     * to both the origin and the term, so a doorbell's
+                     * originated calls are not missing from its own call
+                     * list.
+                     */
+                    return in_array($agent, callAttributions($call, $directory), true);
                 }
             )
         );

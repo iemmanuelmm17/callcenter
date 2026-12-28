@@ -125,7 +125,22 @@ try {
             $ext = strtolower(trim((string)callAgent($c)));
             $name = strtolower((string)($directory[$ext]['name'] ?? $directory[callAgent($c)]['name'] ?? ''));
             $queue = strtolower(trim((string)($c['call-through-user'] ?? '')));
-            return str_contains($ext, $agentQ) || str_contains($name, $agentQ) || str_contains($queue, $agentQ);
+            /*
+             * On-net calls are attributed to both the origin and the term
+             * (see callAttributions()), so the agent filter matches the
+             * origin too — otherwise a doorbell's originated calls are
+             * missing from its own call list even though the Agents table
+             * counts them. The origin is only matched on on-net calls so an
+             * inbound caller's external number is not matched by an agent
+             * search.
+             */
+            $origin = callType($c) === 'onnet'
+                ? strtolower(trim((string)($c['call-orig-user'] ?? '')))
+                : '';
+            return str_contains($ext, $agentQ)
+                || str_contains($name, $agentQ)
+                || str_contains($queue, $agentQ)
+                || str_contains($origin, $agentQ);
         }));
     }
     if (in_array($outcomeQ, ['answered', 'missed', 'voicemail', 'abandoned'], true)) {

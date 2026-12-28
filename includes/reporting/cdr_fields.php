@@ -362,6 +362,62 @@ function callCallIds(array $row): array
 
 function callAgent(array $row): string { return (string)($row['_agent'] ?? $row['call-term-user'] ?? $row['call-orig-user'] ?? $row['call-through-user'] ?? ''); }
 
+/**
+ * Every extension a call is attributed to, using the same rule as
+ * agentPerformance(): an on-net (internal-to-internal) call is credited to
+ * BOTH the origin and the term — a doorbell that originated the call and the
+ * agent who answered it each get it. Every other call type is credited to
+ * callAgent() alone. Service users are never returned, and if neither end of
+ * an on-net call is a real user the call falls back to callAgent() so it is
+ * never silently dropped.
+ *
+ * This is the single source of truth for "which agent(s) is this call
+ * attributed to", so the Agents table, the agents array filter in
+ * scopedCdrs() and the call-history agent filter cannot disagree about it.
+ *
+ * @return list<string>
+ */
+function callAttributions(array $row, array $directory): array
+{
+    $type = callType($row);
+    $attributions = [];
+    if ($type === 'onnet') {
+        $origin = trim((string)($row['call-orig-user'] ?? ''));
+        $term = trim((string)($row['call-term-user'] ?? ''));
+        foreach ([$origin, $term] as $candidate) {
+            if ($candidate === '' || !isset($directory[$candidate])) {
+                continue;
+            }
+            if (($directory[$candidate]['serviceCode'] ?? '') !== '') {
+                continue;
+            }
+            if (!in_array($candidate, $attributions, true)) {
+                $attributions[] = $candidate;
+            }
+        }
+        if ($attributions === []) {
+            $fallback = trim(callAgent($row));
+            if (
+                $fallback !== '' &&
+                isset($directory[$fallback]) &&
+                (($directory[$fallback]['serviceCode'] ?? '') === '')
+            ) {
+                $attributions[] = $fallback;
+            }
+        }
+    } else {
+        $extension = trim(callAgent($row));
+        if (
+            $extension !== '' &&
+            isset($directory[$extension]) &&
+            (($directory[$extension]['serviceCode'] ?? '') === '')
+        ) {
+            $attributions[] = $extension;
+        }
+    }
+    return $attributions;
+}
+
 function callDepartment(array $row): string { return (string)($row['_department'] ?? $row['call-term-department'] ?? $row['call-orig-department'] ?? $row['call-through-department'] ?? ''); }
 
 function callSite(array $row): string { return (string)($row['_site'] ?? $row['call-term-site'] ?? $row['call-orig-site'] ?? $row['call-through-site'] ?? ''); }
