@@ -1017,69 +1017,60 @@ function agentPerformance(
     foreach ($calls as $call) {
 
         /*
-         * Determine agent.
-         */
-        $extension = trim(
-            callAgent($call)
-        );
-
-        if ($extension === '') {
-            continue;
-        }
-
-        /*
-         * Get directory information.
-         */
-        $directoryEntry =
-            $directory[$extension] ?? [];
-
-        /*
-         * Ignore system/service users.
+         * Determine which agent(s) this call is attributed to.
          *
-         * Same behavior as Top Agents.
-         */
-        if (
-            ($directoryEntry['serviceCode'] ?? '') !== ''
-        ) {
-            continue;
-        }
-
-        /*
-         * Create agent record.
-         */
-        if (!isset($agents[$extension])) {
-
-            $agents[$extension] = blankAgentPerformanceRow(
-
-                $extension,
-
-                callDepartment($call)
-                    ?: (string)(
-                        $directoryEntry['department']
-                        ?? ''
-                    ),
-
-                callSite($call)
-                    ?: (string)(
-                        $directoryEntry['site']
-                        ?? ''
-                    ),
-
-                (string)(
-                    $directoryEntry['name']
-                    ?? $extension
-                )
-            );
-        }
-
-        /*
-         * Classify the call using the SAME
-         * classification as summary().
+         * For onnet (internal-to-internal) calls, credit BOTH the origin and
+         * the term user: a doorbell that originates the call and the agent
+         * who answers it each get the call. Each end is independently
+         * checked — service users are skipped, and if neither end is a real
+         * user the call falls back to callAgent() so it is never silently
+         * dropped. All other call types keep the single callAgent()
+         * attribution.
          */
         $type = callType($call);
+        $attributions = [];
+        if ($type === 'onnet') {
+            $origin = trim((string)($call['call-orig-user'] ?? ''));
+            $term = trim((string)($call['call-term-user'] ?? ''));
+            foreach ([$origin, $term] as $candidate) {
+                if ($candidate === '' || !isset($directory[$candidate])) {
+                    continue;
+                }
+                if (($directory[$candidate]['serviceCode'] ?? '') !== '') {
+                    continue;
+                }
+                if (!in_array($candidate, $attributions, true)) {
+                    $attributions[] = $candidate;
+                }
+            }
+            if ($attributions === []) {
+                $fallback = trim(callAgent($call));
+                if (
+                    $fallback !== '' &&
+                    isset($directory[$fallback]) &&
+                    (($directory[$fallback]['serviceCode'] ?? '') === '')
+                ) {
+                    $attributions[] = $fallback;
+                }
+            }
+        } else {
+            $extension = trim(callAgent($call));
+            if (
+                $extension !== '' &&
+                isset($directory[$extension]) &&
+                (($directory[$extension]['serviceCode'] ?? '') === '')
+            ) {
+                $attributions[] = $extension;
+            }
+        }
+
+        if ($attributions === []) {
+            continue;
+        }
 
         /*
-         * Duration values.
+         * Duration values — computed once per call, applied to each
+         * attribution so both ends of an onnet call see the same call.
          */
         $talking =
             seconds(
@@ -1106,10 +1097,46 @@ function agentPerformance(
                 $total - $talking
             );
 
-        /*
-         * Total call count.
-         */
-        $agents[$extension]['total']++;
+        foreach ($attributions as $extension) {
+
+            /*
+             * Get directory information.
+             */
+            $directoryEntry =
+                $directory[$extension] ?? [];
+
+            /*
+             * Create agent record.
+             */
+            if (!isset($agents[$extension])) {
+
+                $agents[$extension] = blankAgentPerformanceRow(
+
+                    $extension,
+
+                    callDepartment($call)
+                        ?: (string)(
+                            $directoryEntry['department']
+                            ?? ''
+                        ),
+
+                    callSite($call)
+                        ?: (string)(
+                            $directoryEntry['site']
+                            ?? ''
+                        ),
+
+                    (string)(
+                        $directoryEntry['name']
+                        ?? $extension
+                    )
+                );
+            }
+
+            /*
+             * Total call count.
+             */
+            $agents[$extension]['total']++;
 
         /*
          * Call classification.
@@ -1192,6 +1219,9 @@ function agentPerformance(
 
                 break;
         }
+
+        }
+
     }
 
 

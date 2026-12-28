@@ -37,13 +37,6 @@ try {
             $queueIds[$qid] = true;
         }
     }
-	
-	appLog(
-    'AGENTS DEBUG: cachedUsers count = ' .
-    count($users)
-);
-	
-
     /*
      * Load calls using the existing
      * authorization/filtering logic.
