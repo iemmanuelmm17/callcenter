@@ -14,7 +14,8 @@ declare(strict_types=1);
  * from the report payload (the summary and the agent table), while Call
  * history still counts it.
  *
- * This tool scans every day-cache file in CACHE_DIR and reports, for EACH
+ * This tool reads the CDR cache — whichever driver is configured (SQLite
+ * via cdrStoreDayLoad(), or the JSON day files) — and reports, for EACH
  * call type, how many rows resolve a localDate and how many would be DROPPED
  * by filterCallsByLocalDate(). For the dropped rows it prints the distinct
  * sets of timestamp fields seen, so the missing start field can be named and
@@ -25,7 +26,7 @@ declare(strict_types=1);
  *
  *   php tools/diag-onnet-dates.php [limit-days]
  *
- * limit-days is optional (default 400): the most recent N day files to scan.
+ * limit-days is optional (default 400): the most recent N cached days to scan.
  * Output goes to STDOUT.
  */
 
@@ -72,33 +73,82 @@ function diagTimestampFields(array $row): array
     return $present;
 }
 
-$files = glob(CACHE_DIR . '/cdr-day-*.json');
-if (!is_array($files)) {
-    $files = [];
+/**
+ * Enumerate the cached days and their records, driver-agnostic.
+ *
+ * Returns a list of ['day' => 'YYYY-MM-DD', 'records' => array] for every
+ * cached day, newest first, capped at $limitDays. Reads SQLite through
+ * cdrStoreDayLoad() when the store is available, otherwise falls back to the
+ * JSON day files in CACHE_DIR.
+ */
+function diagCachedDays(int $limitDays): array
+{
+    $days = [];
+
+    if (cdrCacheDriver() === 'sqlite' && cdrStore() !== null) {
+        $store = cdrStore();
+        try {
+            $statement = $store->prepare(
+                'SELECT domain, day FROM cdr_days ORDER BY day DESC'
+            );
+            $statement->execute();
+            while (($row = $statement->fetch()) !== false) {
+                if (!is_array($row)) {
+                    continue;
+                }
+                $domain = (string)($row['domain'] ?? '');
+                $day = (string)($row['day'] ?? '');
+                if ($domain === '' || $day === '' || count($days) >= $limitDays) {
+                    continue;
+                }
+                $loaded = cdrStoreDayLoad($domain, $day);
+                if (!is_array($loaded)) {
+                    continue;
+                }
+                $days[] = [
+                    'day' => $day,
+                    'records' => $loaded['records'],
+                ];
+            }
+        } catch (Throwable $e) {
+            fwrite(STDERR, "warning: could not read SQLite cache: " . $e->getMessage() . "\n");
+        }
+        return $days;
+    }
+
+    /* JSON day files: newest by mtime, capped. */
+    $files = glob(CACHE_DIR . '/cdr-day-*.json');
+    if (!is_array($files)) {
+        $files = [];
+    }
+    $files = array_map('realpath', $files);
+    usort($files, static fn(string $a, string $b): int => filemtime($b) <=> filemtime($a));
+    $files = array_slice($files, 0, $limitDays);
+
+    foreach ($files as $file) {
+        $cached = readCdrDayCache($file);
+        if (!is_array($cached)) {
+            continue;
+        }
+        $records = $cached['records'] ?? [];
+        if (!is_array($records)) {
+            continue;
+        }
+        $days[] = ['day' => basename($file), 'records' => $records];
+    }
+
+    return $days;
 }
 
-/* Newest first (by mtime), then keep the most recent $limitDays. */
-$files = array_map('realpath', $files);
-usort($files, static fn(string $a, string $b): int => filemtime($b) <=> filemtime($a));
-$files = array_slice($files, 0, $limitDays);
-
-$totalFiles = count($files);
+$days = diagCachedDays($limitDays);
 
 /* Per type: total / resolved / dropped, plus field-set tallies for dropped. */
 $byType = [];
 $droppedFieldSets = [];   /* type => fieldSet => count */
 $droppedSamples = [];     /* capped samples for the report */
 
-foreach ($files as $file) {
-    $cached = readCdrDayCache($file);
-    if (!is_array($cached)) {
-        continue;
-    }
-    $records = $cached['records'] ?? [];
-    if (!is_array($records)) {
-        continue;
-    }
-    foreach ($records as $row) {
+foreach ($days as $day) {
+    foreach ($day['records'] as $row) {
         if (!is_array($row)) {
             continue;
         }
@@ -140,7 +190,8 @@ foreach ($files as $file) {
 
 fwrite(STDOUT, "Report vs call-history count diagnostic\n");
 fwrite(STDOUT, "=====================================\n");
-fwrite(STDOUT, sprintf("Day-cache files scanned : %d\n", $totalFiles));
+fwrite(STDOUT, sprintf("CDR cache driver        : %s\n", cdrCacheDriver()));
+fwrite(STDOUT, sprintf("Cached days scanned     : %d\n", count($days)));
 fwrite(STDOUT, "\n");
 
 /* Totals across all types. */
