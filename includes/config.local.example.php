@@ -55,6 +55,15 @@ declare(strict_types=1);
 // define('SESSION_IDLE_SECONDS', 1800);
 // define('HISTORICAL_CDR_START_DATE', '2021-01-01');
 
+/* --- cURL handle cleanup (PHP 8.5) ------------------------------------- */
+/**
+ * Close cURL handles explicitly after use. Default true (PHP 8.2 and earlier
+ * expect it). PHP 8.5 frees the handle on scope exit and errors if you call
+ * curl_close(), so set this false on a PHP 8.5 host. May also be set with the
+ * CURL_CLOSE_ENABLED=0 environment variable.
+ */
+// define('CURL_CLOSE_ENABLED', false);
+
 /* --- Topics and summaries ----------------------------------------------- */
 /* The PBX's prefilled-transcription-api, when present and valid, supplies its
  * own month. Otherwise convert the CDR start instant to this IANA timezone.

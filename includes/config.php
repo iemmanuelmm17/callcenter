@@ -128,3 +128,46 @@ if (!defined('PBX_RATE_LIMIT_REQUESTS')) {
 if (!defined('PBX_RATE_LIMIT_WINDOW')) {
     define('PBX_RATE_LIMIT_WINDOW', 1.0);
 }
+
+/**
+ * Close cURL handles explicitly after use.
+ *
+ * Enabled by default (PHP 8.2 and earlier expect it). PHP 8.5 no longer
+ * needs it — CurlHandle is freed when the variable goes out of scope — and
+ * calling curl_close() there errors. Disable it on a PHP 8.5 host:
+ *
+ *   define('CURL_CLOSE_ENABLED', false);   // in config.local.php
+ *   // or:  CURL_CLOSE_ENABLED=0           (environment variable)
+ *
+ * The value is read from the CURL_CLOSE_ENABLED environment variable when
+ * set; 0 / false / no / off disable it, anything else (or unset) enables it.
+ */
+if (!defined('CURL_CLOSE_ENABLED')) {
+    $callScopeCurlCloseEnv = getenv('CURL_CLOSE_ENABLED');
+    $callScopeCurlCloseValue = is_string($callScopeCurlCloseEnv)
+        ? strtolower(trim($callScopeCurlCloseEnv))
+        : '';
+    define(
+        'CURL_CLOSE_ENABLED',
+        $callScopeCurlCloseValue === ''
+            ? true
+            : !in_array($callScopeCurlCloseValue, ['0', 'false', 'no', 'off'], true)
+    );
+}
+unset($callScopeCurlCloseEnv, $callScopeCurlCloseValue);
+
+/**
+ * Close a cURL handle, honoring CURL_CLOSE_ENABLED.
+ *
+ * All curl_close() call sites go through this so the config flag and a
+ * missing-function guard (a PHP that removed curl_close entirely) are
+ * handled in one place. Skipping the call is safe: the handle is released
+ * when the variable goes out of scope.
+ */
+function curlClose($curl): void
+{
+    if (!CURL_CLOSE_ENABLED || !function_exists('curl_close')) {
+        return;
+    }
+    curl_close($curl);
+}

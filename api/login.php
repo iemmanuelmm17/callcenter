@@ -20,7 +20,7 @@ $username = trim((string)($input['username'] ?? '')); $password = (string)($inpu
 if (!$clientId || !$clientSecret || !$username || !$password) jsonResponse(['error' => 'All credentials are required.'], 422);
 $ch = curl_init(PBX_SERVERS['nms1'] . '/ns-api/v2/tokens');
 curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 30, CURLOPT_HTTPHEADER => ['Accept: application/json', 'Content-Type: application/json'], CURLOPT_POSTFIELDS => json_encode(['grant_type'=>'password','client_id'=>$clientId,'client_secret'=>$clientSecret,'username'=>$username,'password'=>$password])]);
-$raw = curl_exec($ch); $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE); curl_close($ch);
+$raw = curl_exec($ch); $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE); curlClose($ch);
 if ($raw === false || $status >= 400) { appLog("Login failed for {$username}: HTTP {$status}"); jsonResponse(['error' => 'Sign-in failed. Check your credentials.'], 401); }
 $token = json_decode($raw, true);
 if (empty($token['access_token']) || empty($token['domain'])) jsonResponse(['error' => 'PBX returned an invalid token response.'], 502);

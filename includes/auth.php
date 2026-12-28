@@ -250,7 +250,7 @@ function refreshPbxToken(?string $rejectedToken = null): bool
         ]);
         $raw = curl_exec($ch);
         $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-        curl_close($ch);
+        curlClose($ch);
 
         if ($raw === false || $status >= 400) {
             appLog('PBX token refresh failed: HTTP ' . $status);

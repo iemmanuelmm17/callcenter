@@ -363,7 +363,7 @@ function intelligenceSmtpDiagnostic(): array {
         $connected = (float)curl_getinfo($curl, CURLINFO_CONNECT_TIME) > 0;
         $elapsed = (float)curl_getinfo($curl, CURLINFO_TOTAL_TIME);
         return ['ok' => $ok, 'code' => $code, 'tcpConnected' => $connected, 'elapsedSeconds' => round(max(0, $elapsed), 1)];
-    } finally { curl_close($curl); }
+    } finally { curlClose($curl); }
 }
 /** SMTP via libcurl; STARTTLS and certificate verification are mandatory. */
 function intelligenceSendMail(array $recipients, string $body, string $subject = 'CallScope selected calls', ?string $html = null): void {
@@ -398,5 +398,5 @@ function intelligenceSendMail(array $recipients, string $body, string $subject =
             $code = function_exists('curl_errno') ? (int)curl_errno($curl) : 0;
             throw new RuntimeException('SMTP delivery failed (cURL error ' . $code . ').');
         }
-    } finally { curl_close($curl); fclose($stream); }
+    } finally { curlClose($curl); fclose($stream); }
 }

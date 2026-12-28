@@ -327,7 +327,7 @@ final class PbxClient
             $this->rateLimit($server);
             $raw = curl_exec($curl);
             $parsed = $this->decodeCurl($curl, $raw);
-            curl_close($curl);
+            curlClose($curl);
 
             if (
                 $parsed['status'] === 401 &&
@@ -410,7 +410,7 @@ final class PbxClient
              * the current shared-session token. Never log or return this. */
             $out[$id]['sentToken'] = $sentTokens[$id];
             curl_multi_remove_handle($mh, $curl);
-            curl_close($curl);
+            curlClose($curl);
         }
         curl_multi_close($mh);
 
@@ -1425,7 +1425,7 @@ final class PbxClient
         $this->rateLimit($server);
         $raw = curl_exec($curl);
         $parsed = $this->decodeCurl($curl, $raw);
-        curl_close($curl);
+        curlClose($curl);
         if ((int)($parsed['status'] ?? 0) === 404) {
             return [];
         }
@@ -1570,7 +1570,7 @@ final class PbxClient
                 $host = is_array($parts) ? (string)($parts['host'] ?? '') : '';
                 $addresses = filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) ? [$host] : (@gethostbynamel($host) ?: []);
                 if ($addresses === [] || array_filter($addresses, static fn($ip) => !pbxIpIsPublic((string)$ip))) {
-                    curl_close($curl);
+                    curlClose($curl);
                     return ['ok' => false, 'status' => 0, 'contentType' => '', 'body' => ''];
                 }
                 $port = (int)($parts['port'] ?? (strtolower((string)$parts['scheme']) === 'https' ? 443 : 80));
@@ -1583,7 +1583,7 @@ final class PbxClient
             $status = (int)curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
             $type = (string)curl_getinfo($curl, CURLINFO_CONTENT_TYPE);
             $location = (string)curl_getinfo($curl, CURLINFO_REDIRECT_URL);
-            curl_close($curl);
+            curlClose($curl);
 
             $ok = is_string($body) && $body !== '' && $status >= 200 && $status < 300;
             if ($status >= 300 && $status < 400 && $location !== '') {
@@ -1664,7 +1664,7 @@ final class PbxClient
                 $status = (int)curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
                 $errno = curl_errno($curl);
                 $error = curl_error($curl);
-                curl_close($curl);
+                curlClose($curl);
                 if ($errno !== 0 || $status >= 400 || !is_string($rawBody) || $rawBody === '') {
                     appLog('SIPFlow ' . $server . ': HTTP ' . $status . ' errno=' . $errno . ' ' . $error);
                     continue;
