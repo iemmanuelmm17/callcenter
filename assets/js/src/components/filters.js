@@ -231,13 +231,13 @@ function Filters({filters,setFilters,role,rangeLocked,maxRangeDays,intelligenceM
    * local midnight and labelling them with the app's formatter is how "This
    * month" ends up asking for the last day of the previous month.
    */
-  const yesterday = addDays(today, -1);
+  const yesterday = addDays(today(), -1);
 
-  const wk = weekStart(today);
+  const wk = weekStart(today());
   const lastWk = addDays(wk, -7);
   const lastWkEnd = addDays(wk, -1);
 
-  const thisMonth = monthStart(today);
+  const thisMonth = monthStart(today());
   const lastMonth = shiftMonths(thisMonth, -1);
   const lastMonthEnd = addDays(thisMonth, -1);
 
@@ -248,16 +248,16 @@ function Filters({filters,setFilters,role,rangeLocked,maxRangeDays,intelligenceM
  * (see maxRangeDaysFor) so a preset can never ask for a range the API refuses.
  */
 const spanCap = Number(maxRangeDays) > 0 ? Number(maxRangeDays) : MAX_RANGE_DAYS;
-const last90Start = addDays(today, -89);
-const qtdStart = quarterStart(today);
-const ytdStart = yearStart(today);
+const last90Start = addDays(today(), -89);
+const qtdStart = quarterStart(today());
+const ytdStart = yearStart(today());
 /*
  * A preset is offered only when its WHOLE span fits the role's cap. A "Last 90
  * days" button that quietly means 31 days is worse than no button: the label is
  * the range. Quarter-to-date on 5 October genuinely is five days, so it is
  * offered whenever the calendar boundary is the real start.
  */
-const fits = start => daysSpan(start, today) <= spanCap;
+const fits = start => daysSpan(start, today()) <= spanCap;
 
   return h(
     'div',
@@ -293,8 +293,8 @@ const fits = start => daysSpan(start, today) <= spanCap;
 
     range(
       'Today',
-      today,
-      today
+      today(),
+      today()
     ),
 
     range(
@@ -306,7 +306,7 @@ const fits = start => daysSpan(start, today) <= spanCap;
     range(
       'This week',
       wk,
-      today
+      today()
     ),
 
     range(
@@ -318,7 +318,7 @@ const fits = start => daysSpan(start, today) <= spanCap;
 	range(
 	  'This month',
 	  thisMonth,
-	  today
+	  today()
 	),
 
 	range(
@@ -328,11 +328,11 @@ const fits = start => daysSpan(start, today) <= spanCap;
 	),
 
     fits(last90Start) &&
-      range('Last 90 days', last90Start, today),
+      range('Last 90 days', last90Start, today()),
 
-    fits(qtdStart) && range('Quarter to date', qtdStart, today),
+    fits(qtdStart) && range('Quarter to date', qtdStart, today()),
 
-    fits(ytdStart) && range('Year to date', ytdStart, today)),
+    fits(ytdStart) && range('Year to date', ytdStart, today())),
 
     role === 'office_manager' &&
       h(

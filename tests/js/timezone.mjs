@@ -29,11 +29,11 @@
 globalThis.React = (await import('react')).default;
 const time = await import('../../assets/js/src/lib/time.js');
 /*
- * Through the namespace object, NOT destructured: `today` and `APP_TZ` are
- * exported bindings the module reassigns when the desk's zone changes, and a
- * destructured copy is the value at import time — which is exactly the drift
- * check #2 below is about. (An app module gets this for free from its static
- * `import { today }`, which stays live.)
+ * Through the namespace object: `today` is a function (it derives the desk's
+ * date from the clock and the active zone on every call), and `APP_TZ` is a
+ * live binding the module reassigns when the desk's zone changes. The function
+ * reads APP_TZ at call time, so a destructured `today` would still work — but
+ * the namespace access keeps the test honest about reading the current zone.
  */
 const { APP_TZ, applyServerTimezone, date, formatCallTime, parseCallInstant, rangeDateTimes } = time;
 
@@ -65,18 +65,18 @@ console.log('\n== adopting the desk\'s zone moves every derived value ==');
     date(parseCallInstant('2026-09-22T06:00:00Z[Asia/Manila]')) === '2026-09-22',
     date(parseCallInstant('2026-09-22T06:00:00Z[Asia/Manila]')));
   /*
-   * `today` is a live binding that the setter recomputes. This is the whole
-   * point of applying the zone in the page shell, before the first render: the
-   * filter bar opens on the desk's date, so the default range is the day the
-   * server will slice its cache by.
+   * `today` is a function that reads the clock and APP_TZ on every call, so it
+   * always reflects the zone the setter installed — no reassignment to reach.
+   * This is the whole point of applying the zone in the page shell, before the
+   * first render: the filter bar opens on the desk's date, so the default range
+   * is the day the server will slice its cache by.
    */
   /*
    * The clock is FROZEN for this one, because "did the default range follow the
    * zone?" is otherwise a question about the hour this suite happens to run at:
    * Eastern and Manila only disagree about the date for part of every day. With
    * the instant pinned, the assertion is a fact rather than a race — and the
-   * reassignment has to reach the exported binding, not just the module's own
-   * copy, which is what the app's `import { today }` reads.
+   * function has to read the exported APP_TZ, not a zone captured at import.
    */
   {
     const RealDate = globalThis.Date;
@@ -88,10 +88,10 @@ console.log('\n== adopting the desk\'s zone moves every derived value ==');
     try {
       applyServerTimezone('US/Eastern');
       check('a frozen 22:00Z on 21 September is the 21st for an Eastern desk',
-        time.today === '2026-09-21', time.today);
+        time.today() === '2026-09-21', time.today());
       applyServerTimezone('Asia/Manila');
       check('and the 22nd for a Manila desk, with no re-import in between',
-        time.today === '2026-09-22', time.today);
+        time.today() === '2026-09-22', time.today());
     } finally {
       globalThis.Date = RealDate;
     }
@@ -136,6 +136,43 @@ console.log('\n== and back again: the setting is a choice, not a one-way door ==
   check('a zone with no DST of its own is a legitimate choice',
     applyServerTimezone('Asia/Kolkata') === 'Asia/Kolkata'
       && date(new Date('2026-09-21T22:00:00Z')) === '2026-09-22', date(new Date('2026-09-21T22:00:00Z')));
+}
+
+console.log('\n== `today` is a function, never a stale snapshot ==');
+{
+  /*
+   * The bug this pins: `today` used to be a value frozen at module load
+   * (`let today = date(new Date())`) and refreshed only inside
+   * applyServerTimezone() — which early-returns when the zone is unchanged. A
+   * page opened before the desk's midnight therefore kept `today` on yesterday
+   * and the date-range picker refused to select the new day, with no zone
+   * change to trigger a refresh and no reload required to see it.
+   *
+   * `today` is now a function that reads the clock and APP_TZ on every call.
+   * Walk the clock across the Eastern midnight with the zone held fixed and
+   * assert the answer follows — a cached snapshot would return 12/28 both
+   * times and fail the second check.
+   */
+  check('today is a function, not a value', typeof time.today === 'function', typeof time.today);
+  applyServerTimezone('America/New_York');
+  const RealDate = globalThis.Date;
+  const t0 = new RealDate('2026-12-28T23:59:59Z').getTime(); /* 18:59 EST, still the 28th */
+  const t1 = new RealDate('2026-12-29T05:00:01Z').getTime(); /* 00:00:01 EST, now the 29th */
+  let frozenAt = t0;
+  globalThis.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [frozenAt])); }
+    static now() { return frozenAt; }
+  };
+  try {
+    frozenAt = t0;
+    check('just before Eastern midnight, today is the 28th',
+      time.today() === '2026-12-28', time.today());
+    frozenAt = t1;
+    check('just after Eastern midnight, with the zone unchanged, today is the 29th',
+      time.today() === '2026-12-29', time.today());
+  } finally {
+    globalThis.Date = RealDate;
+  }
 }
 
 console.log('\n' + '-'.repeat(72));

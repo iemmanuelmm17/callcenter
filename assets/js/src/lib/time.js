@@ -12,10 +12,15 @@ import { h } from './react.js';
  * It starts at the deployment default and is re-seated by applyServerTimezone()
  * as soon as the server says otherwise - from the clock island portal.php renders
  * (before the first paint, so the default date range is already the right DAY)
- * and again from every payload that carries `timezone`. It is a `let` and
- * `today` is recomputed by that setter on purpose: both are exported as live
- * bindings, so a component reading `today` after a manager changes the setting
- * gets the desk's new date, not the one the module saw at import time.
+ * and again from every payload that carries `timezone`.
+ *
+ * `today` is a FUNCTION, not a snapshot: it reads the clock and the zone on
+ * every call. A cached value frozen at module load used to cap the date-range
+ * picker at yesterday for as long as a page stayed open across the desk's
+ * midnight - the setter only recomputed it when the zone CHANGED, and a zone
+ * that stayed the same (the common case) left the snapshot stale until reload.
+ * Deriving the date per call makes "today" always the desk's current calendar
+ * day, whether the page loaded before or after midnight.
  *
  * The zone decides WHICH calendar date a call belongs to, so this is not a
  * label: an off-by-one here is a report about a different day than the one the
@@ -52,8 +57,12 @@ const applyServerTimezone = name => {
     const clean = usableTimezone(name);
     if (!clean || clean === APP_TZ) return APP_TZ;
     APP_TZ = clean;
-    /* `today` is a function of the zone as much as of the clock. */
-    today = date(new Date());
+    /*
+     * `today` is derived from APP_TZ and the clock on every call, so there is
+     * nothing to recompute here. (It used to be a snapshot this setter had to
+     * refresh - and only when the zone changed, which is why a page open across
+     * midnight kept capping the picker at yesterday.)
+     */
     return APP_TZ;
 };
 
@@ -86,7 +95,19 @@ const calendarDateInTz = (d, tz = APP_TZ) => {
 
 const date = d => calendarDateInTz(d instanceof Date ? d : new Date(d), APP_TZ);
 
-let today = date(new Date());
+/*
+ * The desk's current calendar date, in APP_TZ.
+ *
+ * A FUNCTION, not a snapshot: "today" is a function of the clock and the active
+ * zone, and reading it must reflect the moment it is read. A cached value frozen
+ * at module load used to cap the date-range picker at yesterday for as long as a
+ * page stayed open across the desk's midnight - the old `today = date(new Date())`
+ * only refreshed inside applyServerTimezone(), and that setter early-returned
+ * when the zone was unchanged, so the snapshot went stale at midnight and stayed
+ * stale until a reload. Callers read it on every render, so deriving it here is
+ * both correct and free of any timer.
+ */
+const today = () => date(new Date());
 
 const easternOffsetMinutes = (year, month, day) => {
     const utc = Date.UTC(year, month - 1, day, 12);

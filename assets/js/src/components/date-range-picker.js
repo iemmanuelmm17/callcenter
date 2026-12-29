@@ -28,7 +28,7 @@ function DateRangePicker({start, end, onChange, disabled, maxRangeDays}) {
              * the date in the reporting timezone (finding C7), and a picker that
              * opens on a different month than the field it is filled with invites
              * the reader to click the wrong day. */
-            : new Date(today + 'T00:00:00')
+            : new Date(today() + 'T00:00:00')
     );
 
     const [selecting, setSelecting] = useState('start');
@@ -45,7 +45,7 @@ function DateRangePicker({start, end, onChange, disabled, maxRangeDays}) {
 
     /* Today in the same YYYY-MM-DD form as the filter state: the calendar never
      * offers a future day, and clampEnd() is given it to enforce the range. */
-    const maxDate = today;
+    const maxDate = today();
 
     /*
      * =====================================================
@@ -708,7 +708,7 @@ function DateRangePicker({start, end, onChange, disabled, maxRangeDays}) {
                             /* The desk's today, which is the day the report
                              * beside this picker is about (finding C7) - not the
                              * date the reader's machine thinks it is. */
-                            const todayValue = today;
+                            const todayValue = today();
 
                             /*
                              * ---------------------------------

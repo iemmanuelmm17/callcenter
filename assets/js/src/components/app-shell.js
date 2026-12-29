@@ -37,8 +37,8 @@ const [collapsed,setCollapsed] = useState(false);
 const [filters,setFilters] = useState(() => {
     const q = new URLSearchParams(location.search);
     return {
-        start: q.get('start') || today,
-        end: q.get('end') || today,
+        start: q.get('start') || today(),
+        end: q.get('end') || today(),
         department: q.get('department') || '',
         site: q.get('site') || '',
         /*
